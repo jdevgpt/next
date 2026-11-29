@@ -377,7 +377,7 @@ function jornadaCard(key) {
   if (!conf) return '';
   const st = state.jor[key];
   const head = `<div class="k">${esc(conf.title)}</div>`;
-  if (!st) return `<section class="jor">${head}${state.loading ? skel(6) : '<p class="empty">Resultados no disponibles ahora mismo.</p>'}</section>`;
+  if (!st) return state.loading ? `<section class="jor">${head}${skel(6)}</section>` : '';
   const n = +st.view, j = st.jornadas[n];
   const hl = t => key === 'tercera' ? isTB(t) : isExt(t);
   const team = (name, crest, side) => `<span class="tm ${side} ${isFocus(name) ? 'focus-t' : hl(name) ? 'ext-t' : ''}">${side === 'a' && crest ? `<img src="${esc(crest)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : ''}<span>${esc(name)}</span>${side === 'h' && crest ? `<img src="${esc(crest)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : ''}</span>`;
@@ -404,8 +404,8 @@ function renderDeportes() {
   const tabs = [['cdextremadura', 'CD Extremadura'], ['primera', 'Primera Federación'], ['segunda', 'Segunda Federación'], ['tercera', 'Tercera · Grupo 14'], ['deportes', 'Otros deportes']];
   return `<h2 class="page-title">Deportes</h2><p class="page-sub">El deporte extremeño, con especial atención al CD Extremadura y al fútbol federado.</p>
     ${focusCard(state.comps.primera)}
-    <section class="sec">${secHead('Resultados de la jornada')}<div class="grid3 jors">${['primera', 'segunda', 'tercera'].map(jornadaCard).join('')}</div>
-      <p class="note">Resultados y horarios de <a href="https://www.lapreferente.com" target="_blank" rel="noopener">La Preferente</a> (no oficiales). Usa ‹ › para ver otras jornadas.</p></section>
+    ${Object.keys(state.jor).length || state.loading ? `<section class="sec">${secHead('Resultados de la jornada')}<div class="grid3 jors">${['primera', 'segunda', 'tercera'].map(jornadaCard).join('')}</div>
+      <p class="note">Resultados y horarios de <a href="https://www.lapreferente.com" target="_blank" rel="noopener">La Preferente</a> (no oficiales). Usa ‹ › para ver otras jornadas.</p></section>` : ''}
     ${secHead('Noticias')}
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab green ${k === sub ? 'on' : ''}" data-dep="${k}">${l}</button>`).join('')}</div>
     ${leadBlock(N[sub])}
