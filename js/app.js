@@ -12,7 +12,7 @@ const PROXIES = [
 ];
 let proxyIdx = 0;
 
-const state = { cfg: null, news: {}, wiki: {}, comps: {}, jor: {}, jorLoading: {}, updated: null, live: false, loading: false, ui: {} };
+const state = { cfg: null, weather: null, news: {}, wiki: {}, comps: {}, jor: {}, jorLoading: {}, updated: null, live: false, loading: false, ui: {} };
 const $main = document.getElementById('main');
 
 /* ---------- utilidades ---------- */
@@ -279,6 +279,8 @@ async function loadCache() {
   keys.forEach((k, i) => { if (rest[i]?.items) state.news[k] = rest[i].items; });
   wk.forEach((k, i) => { if (rest[keys.length + i]?.html) state.wiki[k] = rest[keys.length + i]; });
   if (meta?.updated) state.cacheUpdated = new Date(meta.updated);
+  const wx = await cached('data/weather.json');
+  if (wx?.data) state.weather = wx;
   const jk = Object.keys(state.cfg.jornadas || {});
   const js = await Promise.all(jk.map(k => cached(`data/jornadas/${k}.json`)));
   jk.forEach((k, i) => { const d = js[i]; if (d?.jornadas) state.jor[k] = { comp: d.comp, jornadas: d.jornadas, current: d.current, view: d.current }; });
@@ -294,7 +296,7 @@ async function loadLive() {
   const wk = Object.keys(state.cfg.wiki);
   const wikiRes = await Promise.allSettled(wk.map(k => liveWiki(state.cfg.wiki[k].page.replace('{season}', season()))));
   wikiRes.forEach((r, i) => { if (r.status === 'fulfilled') state.wiki[wk[i]] = r.value; });
-  await Promise.allSettled(Object.keys(state.cfg.jornadas || {}).map(k => liveJornada(k)));
+  await Promise.allSettled([liveWeather(), ...Object.keys(state.cfg.jornadas || {}).map(k => liveJornada(k))]);
   return liveOk;
 }
 async function refresh(first) {
@@ -343,12 +345,16 @@ function leadBlock(items) {
 }
 function renderPortada() {
   const N = state.news, c = state.comps.primera;
-  return `
+  return `${weatherStrip()}
   <section class="sec">${secHead('Extremadura', 'extremadura')}${leadBlock(N.extremadura)}
     <div class="cols">${(N.extremadura || []).slice(9, 15).map(i => art(i)).join('')}</div></section>
   <div class="grid2">
     <section class="sec colbox green">${secHead('Almendralejo', 'almendralejo')}${list(N.almendralejo, 6)}</section>
     <section class="sec colbox">${secHead('Tierra de Barros', 'tierradebarros')}${list(N.tierradebarros, 6)}</section>
+  </div>
+  <div class="grid2">
+    <section class="sec colbox">${secHead('Agenda', 'agenda')}${list(N.agenda, 4)}</section>
+    <section class="sec colbox green">${secHead('Cine', 'agenda')}${list(N.cine, 4)}</section>
   </div>
   ${focusCard(c)}
   <div class="grid3">
@@ -515,6 +521,123 @@ function renderFutbol() {
     <section class="sec">${secHead('Noticias · ' + state.cfg.news[key].title)}<div class="cols">${list(state.news[key], 9)}</div></section>`;
 }
 
+/* ---------- el tiempo (Open-Meteo) ---------- */
+const WMO = c => c === 0 ? ['☀️', 'Despejado'] : c <= 2 ? ['🌤️', 'Poco nuboso'] : c === 3 ? ['☁️', 'Nublado'] : c <= 48 ? ['🌫️', 'Niebla']
+  : c <= 57 ? ['🌦️', 'Llovizna'] : c <= 67 ? ['🌧️', 'Lluvia'] : c <= 77 ? ['🌨️', 'Nieve'] : c <= 82 ? ['🌦️', 'Chubascos'] : c <= 86 ? ['🌨️', 'Chubascos de nieve'] : ['⛈️', 'Tormenta'];
+function weatherUrl() {
+  const w = state.cfg.weather || [];
+  return 'https://api.open-meteo.com/v1/forecast?latitude=' + w.map(c => c[1]).join(',') + '&longitude=' + w.map(c => c[2]).join(',') +
+    '&current=temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Europe%2FMadrid&forecast_days=5';
+}
+async function liveWeather() {
+  if (!state.cfg.weather?.length) return;
+  const d = await (await fetchT(weatherUrl(), 10000)).json();
+  state.weather = { fetched: new Date().toISOString(), data: Array.isArray(d) ? d : [d] };
+}
+const wxCities = () => (state.cfg.weather || []).map((c, i) => ({ name: c[0], d: state.weather?.data?.[i] })).filter(x => x.d?.current);
+const T = v => Math.round(v) + '°';
+function weatherStrip() {
+  const list = wxCities();
+  if (!list.length) return state.loading ? `<section class="sec">${secHead('El tiempo')}${skel(2)}</section>` : '';
+  return `<section class="sec">${secHead('El tiempo', 'agenda')}<div class="wx-strip">${list.map(({ name, d }) => {
+    const [ic, tx] = WMO(d.current.weather_code);
+    return `<div class="wx" title="${esc(tx)}"><div class="wx-c">${esc(name)}</div><div class="wx-i">${ic}</div><div class="wx-t">${T(d.current.temperature_2m)}</div>
+      <div class="wx-r"><b>${T(d.daily.temperature_2m_max[0])}</b> / ${T(d.daily.temperature_2m_min[0])}</div></div>`;
+  }).join('')}</div></section>`;
+}
+function weatherFull() {
+  const list = wxCities();
+  if (!list.length) return `<p class="empty">${state.loading ? 'Cargando previsión…' : 'Previsión no disponible ahora mismo.'}</p>`;
+  const days = list[0].d.daily.time.map((t, i) => i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(t + 'T12:00:00Z')));
+  return `<div class="tblwrap"><table class="std wx-tbl"><thead><tr><th class="l">Ciudad</th><th>Ahora</th>${days.map(d => `<th>${esc(d)}</th>`).join('')}</tr></thead><tbody>
+  ${list.map(({ name, d }) => `<tr><td class="l"><b>${esc(name)}</b><div class="wx-sub">${WMO(d.current.weather_code)[1]} · ${Math.round(d.current.relative_humidity_2m)}% hum. · ${Math.round(d.current.wind_speed_10m)} km/h</div></td>
+    <td class="wx-now">${WMO(d.current.weather_code)[0]} ${T(d.current.temperature_2m)}</td>
+    ${d.daily.time.map((_, i) => `<td title="${WMO(d.daily.weather_code[i])[1]}"><div class="wx-di">${WMO(d.daily.weather_code[i])[0]}</div><b>${T(d.daily.temperature_2m_max[i])}</b> <span class="mn">${T(d.daily.temperature_2m_min[i])}</span>${d.daily.precipitation_probability_max?.[i] >= 20 ? `<div class="rain">💧${d.daily.precipitation_probability_max[i]}%</div>` : ''}</td>`).join('')}</tr>`).join('')}
+  </tbody></table></div><p class="note">Previsión de <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> · ${esc(ago(state.weather.fetched))}</p>`;
+}
+
+/* ---------- agenda: fechas sacadas de los titulares ---------- */
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+const dkey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function eventDates(title, pubIso) {
+  const t = norm(title), pub = pubIso ? new Date(pubIso) : new Date();
+  const base = new Date(pub.getFullYear(), pub.getMonth(), pub.getDate());
+  const m = t.match(new RegExp(`\\b(\\d{1,2})(?:\\s*(?:y|al|a|-)\\s*(?:el\\s*)?(\\d{1,2}))?\\s+de\\s+(${MESES.join('|')})\\b`));
+  if (m) {
+    const mo = MESES.indexOf(m[3]);
+    let d1 = new Date(base.getFullYear(), mo, +m[1]);
+    if (d1 < new Date(base.getTime() - 45 * 864e5)) d1 = new Date(base.getFullYear() + 1, mo, +m[1]);
+    const out = [d1];
+    if (m[2] && +m[2] > +m[1] && +m[2] - +m[1] <= 15) for (let k = +m[1] + 1; k <= +m[2]; k++) out.push(new Date(d1.getFullYear(), mo, k));
+    return out;
+  }
+  const w = t.match(/\b(este|esta|proximo|el)\s+(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/);
+  if (w) { const target = DIAS.indexOf(w[2]); const d = new Date(base); d.setDate(d.getDate() + ((target - d.getDay() + 7) % 7)); return [d]; }
+  if (/\bmanana\b/.test(t)) return [new Date(base.getTime() + 864e5)];
+  if (/\b(hoy|esta noche|esta tarde)\b/.test(t)) return [base];
+  if (/\beste fin de semana\b/.test(t)) { const d = new Date(base); d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7)); return [d, new Date(d.getTime() + 864e5)]; }
+  return [];
+}
+function agendaData() {
+  const byDay = {}, undated = [];
+  for (const it of state.news.agenda || []) {
+    const ds = eventDates(it.title, it.date);
+    if (!ds.length) { undated.push(it); continue; }
+    for (const d of ds) (byDay[dkey(d)] = byDay[dkey(d)] || []).push(it);
+  }
+  return { byDay, undated };
+}
+function calendarBlock() {
+  const { byDay, undated } = agendaData();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const off = state.ui.calOff || 0;
+  const first = new Date(today.getFullYear(), today.getMonth() + off, 1);
+  const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const lead = (first.getDay() + 6) % 7;
+  const sel = state.ui.calDay;
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<div class="cd empty"></div>');
+  for (let d = 1; d <= days; d++) {
+    const dt = new Date(first.getFullYear(), first.getMonth(), d), k = dkey(dt), n = byDay[k]?.length || 0;
+    cells.push(`<button class="cd ${k === dkey(today) ? 'today' : ''} ${k === sel ? 'sel' : ''} ${n ? 'has' : ''} ${dt < today ? 'past' : ''}" data-day="${k}">${d}${n ? `<i>${n}</i>` : ''}</button>`);
+  }
+  const mname = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' }).format(first);
+  let listTitle, items;
+  if (sel) {
+    const [y, mo, dd] = sel.split('-').map(Number);
+    listTitle = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(y, mo - 1, dd));
+    items = byDay[sel] || [];
+  } else {
+    listTitle = 'Próximos días';
+    items = Object.keys(byDay).filter(k => k >= dkey(today)).sort().flatMap(k => byDay[k].map(it => ({ ...it, _day: k })))
+      .filter((it, i, a) => a.findIndex(x => x.title === it.title) === i).slice(0, 14);
+  }
+  const fmtK = k => { const [y, mo, dd] = k.split('-').map(Number); return new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(y, mo - 1, dd)); };
+  return `<div class="cal-wrap">
+    <div class="cal"><div class="cal-h"><button class="tab" data-cal="-1" aria-label="Mes anterior">‹</button><b>${esc(mname.charAt(0).toUpperCase() + mname.slice(1))}</b><button class="tab" data-cal="1" aria-label="Mes siguiente">›</button></div>
+      <div class="cal-g">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<div class="cw">${x}</div>`).join('')}${cells.join('')}</div>
+      ${sel ? '<button class="btn ghost" data-day="" style="margin-top:8px">Ver próximos días</button>' : ''}</div>
+    <div class="cal-list"><h3 class="cal-lt">${esc(listTitle)}</h3>
+      ${items.length ? items.map(it => `${it._day ? `<div class="evd">${esc(fmtK(it._day))}</div>` : ''}${art(it)}`).join('') : `<p class="empty">${state.loading ? 'Cargando…' : 'No hay eventos con fecha para este día.'}</p>`}</div>
+  </div>
+  ${undated.length ? `<details class="undated"><summary>Más planes y actividades sin fecha concreta (${undated.length})</summary><div class="cols">${undated.slice(0, 24).map(i => art(i)).join('')}</div></details>` : ''}
+  <p class="note">Las fechas se deducen de los titulares de prensa: confírmalas siempre en la noticia.</p>`;
+}
+function cineBlock() {
+  const cines = state.cfg.cines || [];
+  return `<div class="grid2 wide">
+    <div>${secHead('Estrenos y cine en la región')}<div class="cols two">${list(state.news.cine, 12)}</div></div>
+    <div>${secHead('Cartelera por cine')}<ul class="cines">${cines.map(([n, l, u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener"><b>${esc(n)}</b><span>${esc(l)}</span><em>Ver horarios →</em></a></li>`).join('')}</ul>
+      <p class="note">Los horarios se consultan en la web de cada cine o cartelera.</p></div></div>`;
+}
+function renderAgenda() {
+  return `<h2 class="page-title">Agenda</h2><p class="page-sub">El tiempo, planes y eventos, y cine en Extremadura.</p>
+    <section class="sec">${secHead('El tiempo · previsión 5 días')}${weatherFull()}</section>
+    <section class="sec">${secHead('Calendario de eventos')}${calendarBlock()}</section>
+    <section class="sec">${cineBlock()}</section>`;
+}
+
 /* ---------- router ---------- */
 const VIEWS = {
   portada: renderPortada,
@@ -523,6 +646,7 @@ const VIEWS = {
   almendralejo: () => renderNewsPage('almendralejo', 'Lo que pasa en la capital de Tierra de Barros.'),
   deportes: renderDeportes,
   futbol: renderFutbol,
+  agenda: renderAgenda,
 };
 function view() { const v = location.hash.slice(1); return VIEWS[v] ? v : 'portada'; }
 function render() {
@@ -537,6 +661,8 @@ $main.addEventListener('click', e => {
   if (b.dataset.more) { state.ui[b.dataset.more].n += 24; }
   else if (b.dataset.dep) state.ui.dep = b.dataset.dep;
   else if (b.dataset.comp) state.ui.comp = b.dataset.comp;
+  else if (b.dataset.cal) { state.ui.calOff = (state.ui.calOff || 0) + +b.dataset.cal; state.ui.calDay = ''; }
+  else if (b.dataset.day !== undefined) state.ui.calDay = state.ui.calDay === b.dataset.day ? '' : b.dataset.day;
   else if (b.dataset.jor) { const [k, n] = b.dataset.jor.split(':'); if (+n >= 1) goJornada(k, +n); return; }
   else if (b.dataset.group) { const [k, i] = b.dataset.group.split(':'); state.ui['g_' + k] = +i; }
   else return;

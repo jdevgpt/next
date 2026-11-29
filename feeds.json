@@ -59,6 +59,23 @@
         "\"Tercera Federación\" fútbol extremeño OR Extremadura OR \"grupo XIV\" when:7d",
         "\"Tercera RFEF\" fútbol Azuaga OR Llerenense OR Castuera OR Villafranca OR Jaraíz OR Moralo OR Montijo when:7d"
       ]
+    },
+    "agenda": {
+      "title": "Agenda y eventos",
+      "queries": [
+        "agenda cultural Extremadura when:14d",
+        "concierto OR festival OR teatro Badajoz OR Cáceres OR Mérida OR Almendralejo when:14d",
+        "fiestas OR feria OR mercado OR jornadas Extremadura programación when:14d",
+        "Almendralejo OR \"Tierra de Barros\" actividades OR programación OR agenda when:21d"
+      ]
+    },
+    "cine": {
+      "title": "Cine",
+      "queries": [
+        "estrenos de cine esta semana when:7d",
+        "\"Filmoteca de Extremadura\" when:30d",
+        "cine Extremadura OR Badajoz OR Cáceres OR Mérida when:14d"
+      ]
     }
   },
   "wiki": {
@@ -78,18 +95,103 @@
       "pick": "best"
     }
   },
-  "jornadas": {
-    "primera": {
-      "title": "Primera Federación · Grupo 1",
-      "comp": 26708
-    },
-    "segunda": {
-      "title": "Segunda Federación · Grupo 4",
-      "comp": 26713
-    },
-    "tercera": {
-      "title": "Tercera Federación · Grupo 14",
-      "comp": 26759
-    }
-  }
+  "weather": [
+    [
+      "Almendralejo",
+      38.683,
+      -6.407
+    ],
+    [
+      "Badajoz",
+      38.879,
+      -6.97
+    ],
+    [
+      "Mérida",
+      38.916,
+      -6.344
+    ],
+    [
+      "Cáceres",
+      39.475,
+      -6.372
+    ],
+    [
+      "Plasencia",
+      40.03,
+      -6.088
+    ],
+    [
+      "Don Benito",
+      38.956,
+      -5.861
+    ],
+    [
+      "Villafranca de los Barros",
+      38.561,
+      -6.338
+    ],
+    [
+      "Zafra",
+      38.425,
+      -6.417
+    ],
+    [
+      "Navalmoral de la Mata",
+      39.892,
+      -5.54
+    ],
+    [
+      "Coria",
+      39.985,
+      -6.536
+    ],
+    [
+      "Trujillo",
+      39.46,
+      -5.882
+    ],
+    [
+      "Llerena",
+      38.237,
+      -6.016
+    ],
+    [
+      "Jerez de los Caballeros",
+      38.32,
+      -6.772
+    ],
+    [
+      "Villanueva de la Serena",
+      38.976,
+      -5.797
+    ]
+  ],
+  "cines": [
+    [
+      "Cines Victoria Almendralejo",
+      "Almendralejo",
+      "https://www.sensacine.com/cines/cine/E0719/"
+    ],
+    [
+      "Yelmo Cines Premium El Faro",
+      "Badajoz",
+      "https://www.sensacine.com/cines/cine/E1038/"
+    ],
+    [
+      "mk2 Cines Conquistadores",
+      "Badajoz",
+      "https://www.taquilla.com/badajoz/mk2-cines-conquistadores-badajoz"
+    ],
+    [
+      "Cartelera de Badajoz y alrededores (Mérida, Don Benito, Zafra…)",
+      "Provincia de Badajoz",
+      "https://www.ecartelera.com/cines/0,7,69.html"
+    ],
+    [
+      "Filmoteca de Extremadura",
+      "Cáceres · Badajoz · Mérida · Plasencia",
+      "https://www.juntaex.es/w/filmoteca-extremadura"
+    ]
+  ]
 }

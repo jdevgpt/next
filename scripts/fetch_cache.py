@@ -156,6 +156,19 @@ def main():
         except Exception as e:  # noqa
             errors.append(f"jornada {key}: {e}")
 
+    if cfg.get("weather"):
+        try:
+            w = cfg["weather"]
+            q = urllib.parse.urlencode({
+                "latitude": ",".join(str(c[1]) for c in w), "longitude": ",".join(str(c[2]) for c in w),
+                "current": "temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m",
+                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                "timezone": "Europe/Madrid", "forecast_days": 5})
+            data = json.loads(get("https://api.open-meteo.com/v1/forecast?" + q))
+            write(os.path.join(DATA, "weather.json"), {"fetched": now, "data": data if isinstance(data, list) else [data]})
+        except Exception as e:  # noqa
+            errors.append(f"tiempo: {e}")
+
     write(os.path.join(DATA, "meta.json"), {"updated": now, "errors": errors})
     for e in errors:
         print("AVISO:", e, file=sys.stderr)
