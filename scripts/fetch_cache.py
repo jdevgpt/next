@@ -9,6 +9,7 @@ import email.utils
 import json
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -101,6 +102,7 @@ def main():
     for key, sec in cfg["news"].items():
         seen, items = set(), []
         for q in sec["queries"]:
+            time.sleep(1.5)
             try:
                 for it in parse_rss(get(gnews(q))):
                     k = it["title"].lower()
