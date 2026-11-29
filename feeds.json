@@ -62,8 +62,34 @@
     }
   },
   "wiki": {
-    "primera": { "title": "Primera Federación", "page": "{season} Primera Federación", "pick": "focus" },
-    "segunda": { "title": "Segunda Federación", "page": "{season} Segunda Federación", "pick": "extremenos" },
-    "tercera": { "title": "Tercera Federación · Grupo 14", "page": "{season} Tercera Federación", "pick": "best" }
+    "primera": {
+      "title": "Primera Federación",
+      "page": "{season} Primera Federación",
+      "pick": "focus"
+    },
+    "segunda": {
+      "title": "Segunda Federación",
+      "page": "{season} Segunda Federación",
+      "pick": "extremenos"
+    },
+    "tercera": {
+      "title": "Tercera Federación · Grupo 14",
+      "page": "{season} Tercera Federación",
+      "pick": "best"
+    }
+  },
+  "jornadas": {
+    "primera": {
+      "title": "Primera Federación · Grupo 1",
+      "comp": 26708
+    },
+    "segunda": {
+      "title": "Segunda Federación · Grupo 4",
+      "comp": 26713
+    },
+    "tercera": {
+      "title": "Tercera Federación · Grupo 14",
+      "comp": 26759
+    }
   }
 }

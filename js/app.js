@@ -12,7 +12,7 @@ const PROXIES = [
 ];
 let proxyIdx = 0;
 
-const state = { cfg: null, news: {}, wiki: {}, comps: {}, updated: null, live: false, loading: false, ui: {} };
+const state = { cfg: null, news: {}, wiki: {}, comps: {}, jor: {}, jorLoading: {}, updated: null, live: false, loading: false, ui: {} };
 const $main = document.getElementById('main');
 
 /* ---------- utilidades ---------- */
@@ -191,6 +191,61 @@ function parseWiki(html) {
   });
 }
 
+/* ---------- jornadas (La Preferente) ---------- */
+const LPF = 'https://www.lapreferente.com/';
+async function proxyHtml(url, mustInclude) {
+  for (let k = 0; k < PROXIES.length; k++) {
+    const i = (proxyIdx + k) % PROXIES.length;
+    try {
+      const buf = await (await fetchT(PROXIES[i](url), 12000)).arrayBuffer();
+      let txt;
+      try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1252').decode(buf); }
+      if (txt.includes(mustInclude)) return txt;
+    } catch (e) { /* siguiente proxy */ }
+  }
+  throw new Error('Sin acceso a ' + url);
+}
+function parseJornada(html, comp) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const t = doc.querySelector(`table[id^="panelResultados${comp}-"]`);
+  if (!t) return null;
+  const n = +t.id.split('-').pop();
+  const date = (t.querySelector('th')?.textContent.match(/JORNADA\s+\d+\s*-\s*([\d/]+)/) || [])[1] || '';
+  const abs = src => src ? (/^https?:/.test(src) ? src : LPF + src.replace(/^\//, '')) : '';
+  const matches = [...t.querySelectorAll('tr[id="filaPartido"]')].map(tr => {
+    const sp = tr.querySelectorAll('span'), im = tr.querySelectorAll('img'), td = tr.querySelectorAll('td');
+    const link = (tr.getAttribute('onclick') || '').match(/window\.location='([^']+)'/i);
+    return {
+      home: sp[0]?.textContent.trim() || '', away: sp[1]?.textContent.trim() || '',
+      result: (td[1]?.textContent || '').replace(/\s+/g, ' ').trim(),
+      homeCrest: abs(im[0]?.getAttribute('src')), awayCrest: abs(im[1]?.getAttribute('src')),
+      link: link ? abs(link[1]) : '',
+    };
+  }).filter(m => m.home && m.away);
+  return matches.length ? { n, date, matches } : null;
+}
+async function liveJornada(key, n) {
+  const comp = state.cfg.jornadas[key].comp;
+  const html = await proxyHtml(`${LPF}index.php?comp=${comp}${n ? '&jor=' + n : ''}`, 'panelResultados' + comp);
+  const j = parseJornada(html, comp);
+  if (!j) throw new Error('sin jornada');
+  const st = state.jor[key] || (state.jor[key] = { comp, jornadas: {} });
+  st.jornadas[j.n] = j;
+  if (!n) { if (st.view == null || st.view === st.current) st.view = j.n; st.current = j.n; }
+  return j;
+}
+async function goJornada(key, n) {
+  const st = state.jor[key];
+  if (!st) return;
+  st.view = n;
+  if (!st.jornadas[n]) {
+    state.jorLoading[key] = true; render();
+    try { await liveJornada(key, n); } catch (e) { toast('No se pudo cargar la jornada ' + n); }
+    state.jorLoading[key] = false;
+  }
+  render();
+}
+
 /* ---------- equipos extremeños ---------- */
 const EXT = ['extremadura', 'merida', 'cacereno', 'coria', 'badajoz', 'villanovense', 'don benito', 'azuaga', 'llerenense', 'jaraiz', 'moralo', 'montijo', 'diocesano', 'plasencia', 'castuera', 'pueblonuevo', 'santa amalia', 'zafra', 'gevora', 'guadiana', 'puebla de la calzada', 'cabeza del buey', 'navalmoral', 'olivenza', 'calamonte', 'almendralejo', 'valdivia', 'miajadas', 'talayuela', 'trujillo', 'jerez de los caballeros', 'fuente de cantos', 'monesterio', 'villafranca de los barros', 'aceuchal', 'fuente del maestre'];
 const TB = ['extremadura', 'almendralejo', 'villafranca', 'aceuchal', 'fuente del maestre', 'ribera', 'hornachos', 'solana', 'santa marta', 'torremejia', 'villalba', 'puebla de la reina'];
@@ -224,6 +279,9 @@ async function loadCache() {
   keys.forEach((k, i) => { if (rest[i]?.items) state.news[k] = rest[i].items; });
   wk.forEach((k, i) => { if (rest[keys.length + i]?.html) state.wiki[k] = rest[keys.length + i]; });
   if (meta?.updated) state.cacheUpdated = new Date(meta.updated);
+  const jk = Object.keys(state.cfg.jornadas || {});
+  const js = await Promise.all(jk.map(k => cached(`data/jornadas/${k}.json`)));
+  jk.forEach((k, i) => { const d = js[i]; if (d?.jornadas) state.jor[k] = { comp: d.comp, jornadas: d.jornadas, current: d.current, view: d.current }; });
 }
 async function loadLive() {
   const keys = Object.keys(state.cfg.news);
@@ -236,6 +294,7 @@ async function loadLive() {
   const wk = Object.keys(state.cfg.wiki);
   const wikiRes = await Promise.allSettled(wk.map(k => liveWiki(state.cfg.wiki[k].page.replace('{season}', season()))));
   wikiRes.forEach((r, i) => { if (r.status === 'fulfilled') state.wiki[wk[i]] = r.value; });
+  await Promise.allSettled(Object.keys(state.cfg.jornadas || {}).map(k => liveJornada(k)));
   return liveOk;
 }
 async function refresh(first) {
@@ -306,12 +365,48 @@ function renderNewsPage(key, sub) {
     <section class="sec">${secHead('Más noticias', null, items.length)}<div class="cols">${items.slice(9, ui.n).map(i => art(i)).join('') || (state.loading ? skel(8) : '')}</div>
     ${items.length > ui.n ? `<div class="pager"><button class="btn ghost" data-more="${key}">Ver más titulares</button></div>` : ''}</section>`;
 }
+const DAYS = { L: 'Lun', M: 'Mar', X: 'Mié', J: 'Jue', V: 'Vie', S: 'Sáb', D: 'Dom' };
+function fixtureStatus(r) {
+  const sc = r.match(/^(\d+)\s*-\s*(\d+)$/);
+  if (sc) return { played: true, h: +sc[1], a: +sc[2], txt: `${sc[1]} - ${sc[2]}` };
+  const m = r.match(/^([LMXJVSD])-(\d{1,2}:\d{2})$/);
+  return { played: false, txt: m ? `${DAYS[m[1]]} ${m[2]}` : (r || 'Por jugar') };
+}
+function jornadaCard(key) {
+  const conf = state.cfg.jornadas?.[key];
+  if (!conf) return '';
+  const st = state.jor[key];
+  const head = `<div class="k">${esc(conf.title)}</div>`;
+  if (!st) return `<section class="jor">${head}${state.loading ? skel(6) : '<p class="empty">Resultados no disponibles ahora mismo.</p>'}</section>`;
+  const n = +st.view, j = st.jornadas[n];
+  const hl = t => key === 'tercera' ? isTB(t) : isExt(t);
+  const team = (name, crest, side) => `<span class="tm ${side} ${isFocus(name) ? 'focus-t' : hl(name) ? 'ext-t' : ''}">${side === 'a' && crest ? `<img src="${esc(crest)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : ''}<span>${esc(name)}</span>${side === 'h' && crest ? `<img src="${esc(crest)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : ''}</span>`;
+  let body;
+  if (state.jorLoading[key]) body = skel(6);
+  else if (!j) body = '<p class="empty">Jornada no disponible.</p>';
+  else {
+    const played = j.matches.filter(m => fixtureStatus(m.result).played).length;
+    body = `<ul class="fixtures">${j.matches.map(m => {
+      const s = fixtureStatus(m.result);
+      const star = isFocus(m.home) || isFocus(m.away);
+      return `<li class="${star ? 'star' : ''}"><a href="${esc(m.link || '#')}" target="_blank" rel="noopener">${team(m.home, m.homeCrest, 'h')}<span class="score ${s.played ? 'done' : 'pend'}">${esc(s.txt)}</span>${team(m.away, m.awayCrest, 'a')}</a></li>`;
+    }).join('')}</ul>
+    <p class="note">${played} de ${j.matches.length} partidos jugados${played < j.matches.length ? ' · horarios de los pendientes' : ''}</p>`;
+  }
+  return `<section class="jor">
+    <div class="jor-h"><div>${head}<div class="t">Jornada ${n}${j?.date ? ` <span>· ${esc(j.date)}</span>` : ''}${n === st.current ? ' <em>actual</em>' : ''}</div></div>
+      <div class="arrows"><button class="tab" data-jor="${key}:${n - 1}" ${n <= 1 ? 'disabled' : ''} aria-label="Jornada anterior">‹</button><button class="tab" data-jor="${key}:${n + 1}" aria-label="Jornada siguiente">›</button></div></div>
+    ${body}</section>`;
+}
 function renderDeportes() {
   const N = state.news;
   const sub = state.ui.dep || 'cdextremadura';
   const tabs = [['cdextremadura', 'CD Extremadura'], ['primera', 'Primera Federación'], ['segunda', 'Segunda Federación'], ['tercera', 'Tercera · Grupo 14'], ['deportes', 'Otros deportes']];
   return `<h2 class="page-title">Deportes</h2><p class="page-sub">El deporte extremeño, con especial atención al CD Extremadura y al fútbol federado.</p>
     ${focusCard(state.comps.primera)}
+    <section class="sec">${secHead('Resultados de la jornada')}<div class="grid3 jors">${['primera', 'segunda', 'tercera'].map(jornadaCard).join('')}</div>
+      <p class="note">Resultados y horarios de <a href="https://www.lapreferente.com" target="_blank" rel="noopener">La Preferente</a> (no oficiales). Usa ‹ › para ver otras jornadas.</p></section>
+    ${secHead('Noticias')}
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab green ${k === sub ? 'on' : ''}" data-dep="${k}">${l}</button>`).join('')}</div>
     ${leadBlock(N[sub])}
     <div class="cols">${(N[sub] || []).slice(9, 34).map(i => art(i)).join('')}</div>
@@ -404,6 +499,7 @@ function renderFutbol() {
     const gi = Math.min(state.ui['g_' + key] || 0, c.groups.length - 1);
     const g = c.groups[gi];
     body = `${c.groups.length > 1 ? `<div class="tabs">${c.groups.map((x, i) => `<button class="tab ${i === gi ? 'on' : ''}" data-group="${key}:${i}">${esc(x.name)}</button>`).join('')}</div>` : `<h3 class="page-sub" style="font-style:normal;font-family:var(--sans);text-transform:uppercase;letter-spacing:.1em;font-size:13px">${esc(g.name)}</h3>`}
+      ${state.cfg.jornadas?.[key] ? `<div class="jor-solo">${jornadaCard(key)}</div>` : ''}
       ${statsBlock(g)}
       <div class="grid2 wide">
         <section class="sec">${secHead('Clasificación')}${standingsTable(g, key)}</section>
@@ -441,6 +537,7 @@ $main.addEventListener('click', e => {
   if (b.dataset.more) { state.ui[b.dataset.more].n += 24; }
   else if (b.dataset.dep) state.ui.dep = b.dataset.dep;
   else if (b.dataset.comp) state.ui.comp = b.dataset.comp;
+  else if (b.dataset.jor) { const [k, n] = b.dataset.jor.split(':'); if (+n >= 1) goJornada(k, +n); return; }
   else if (b.dataset.group) { const [k, i] = b.dataset.group.split(':'); state.ui['g_' + k] = +i; }
   else return;
   render();

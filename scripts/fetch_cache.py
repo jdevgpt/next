@@ -3,6 +3,8 @@
 páginas de Wikipedia con clasificaciones. La ejecuta GitHub Actions cada
 hora; la web la usa como respaldo si no puede leer las fuentes en directo."""
 import datetime as dt
+import html as htmllib
+import re
 import email.utils
 import json
 import os
@@ -51,6 +53,38 @@ def parse_rss(raw):
         items.append({"title": title, "link": (it.findtext("link") or "").strip(),
                       "source": source, "sourceUrl": source_url, "date": iso})
     return items
+
+
+LPF = "https://www.lapreferente.com/"
+
+
+def strip(x):
+    return htmllib.unescape(re.sub(r"<[^>]+>", " ", x)).replace("\xa0", " ").strip()
+
+
+def parse_jornada(raw, comp):
+    page = raw.decode("cp1252", errors="replace")
+    m = re.search(r'<table[^>]*id="panelResultados%s-(\d+)"(.*?)</table>' % comp, page, re.S)
+    if not m:
+        return None
+    n, body = int(m.group(1)), m.group(2)
+    d = re.search(r"JORNADA\s+\d+\s*-\s*([\d/]+)", strip(body))
+    matches = []
+    for row in re.split(r'<tr id="filaPartido"', body)[1:]:
+        names = [strip(x) for x in re.findall(r"<span[^>]*>(.*?)</span>", row, re.S)]
+        crests = re.findall(r'<img[^>]*src="([^"]*escudo[^"]*)"', row)
+        mid = re.search(r'<td(?=[^>]*16%)[^>]*>(.*?)</td>', row, re.S)
+        link = re.search(r"window\.location='([^']+)'", row)
+        if len(names) < 2:
+            continue
+        matches.append({
+            "home": names[0], "away": names[1],
+            "result": re.sub(r"\s+", " ", strip(mid.group(1))) if mid else "",
+            "homeCrest": LPF + crests[0] if len(crests) > 0 else "",
+            "awayCrest": LPF + crests[1] if len(crests) > 1 else "",
+            "link": LPF + link.group(1) if link else "",
+        })
+    return {"n": n, "date": d.group(1) if d else "", "matches": matches}
 
 
 def write(path, obj):
@@ -105,6 +139,22 @@ def main():
                          "fetched": now, "html": parsed["text"]})
         except Exception as e:  # noqa
             errors.append(f"wiki {key}: {e}")
+
+    for key, j in cfg.get("jornadas", {}).items():
+        comp = j["comp"]
+        try:
+            cur = parse_jornada(get(f"{LPF}index.php?comp={comp}"), comp)
+            if not cur or not cur["matches"]:
+                errors.append(f"jornada {key}: sin partidos")
+                continue
+            out = {"comp": comp, "fetched": now, "jornadas": {str(cur["n"]): cur}, "current": cur["n"]}
+            if cur["n"] > 1:
+                prev = parse_jornada(get(f"{LPF}index.php?comp={comp}&jor={cur['n'] - 1}"), comp)
+                if prev and prev["matches"]:
+                    out["jornadas"][str(prev["n"])] = prev
+            write(os.path.join(DATA, "jornadas", key + ".json"), out)
+        except Exception as e:  # noqa
+            errors.append(f"jornada {key}: {e}")
 
     write(os.path.join(DATA, "meta.json"), {"updated": now, "errors": errors})
     for e in errors:
