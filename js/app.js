@@ -1,0 +1,460 @@
+/* NEXT · Noticias de Extremadura
+   Noticias: Google News RSS (en directo vía proxy CORS, con caché del repo de respaldo).
+   Fútbol: tablas de Wikipedia (API con CORS, con caché del repo de respaldo). */
+'use strict';
+
+const REPO_RAW = 'https://raw.githubusercontent.com/jdevgpt/next/main/';
+const TZ = 'Europe/Madrid';
+const PROXIES = [
+  u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
+  u => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
+  u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u),
+];
+let proxyIdx = 0;
+
+const state = { cfg: null, news: {}, wiki: {}, comps: {}, updated: null, live: false, loading: false, ui: {} };
+const $main = document.getElementById('main');
+
+/* ---------- utilidades ---------- */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const fmtFull = d => new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: TZ }).format(d);
+const fmtDay = d => new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ }).format(d);
+function ago(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), m = Math.round((Date.now() - d) / 60000);
+  if (m < 1) return 'ahora';
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `hace ${h} h`;
+  const days = Math.round(h / 24);
+  if (days < 7) return `hace ${days} d`;
+  return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', timeZone: TZ }).format(d);
+}
+function season() {
+  const n = new Date(), y = n.getMonth() >= 6 ? n.getFullYear() : n.getFullYear() - 1;
+  return `${y}–${String(y + 1).slice(-2)}`;
+}
+async function fetchT(url, ms = 9000, opts = {}) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctl.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r;
+  } finally { clearTimeout(t); }
+}
+async function cached(path) {
+  for (const base of [REPO_RAW, '']) {
+    try { return await (await fetchT(base + path + '?t=' + Date.now(), 8000, { cache: 'no-store' })).json(); } catch (e) { /* siguiente */ }
+  }
+  return null;
+}
+function toast(msg) {
+  let t = document.querySelector('.toast');
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+/* ---------- noticias ---------- */
+const gnews = q => 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=es&gl=ES&ceid=ES:es';
+async function viaProxy(url) {
+  for (let k = 0; k < PROXIES.length; k++) {
+    const i = (proxyIdx + k) % PROXIES.length;
+    try {
+      const txt = await (await fetchT(PROXIES[i](url), 9000)).text();
+      if (txt.includes('<rss') || txt.includes('<item')) { proxyIdx = i; return txt; }
+    } catch (e) { /* probar el siguiente proxy */ }
+  }
+  throw new Error('Sin acceso a ' + url);
+}
+function parseRss(xml) {
+  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+  return [...doc.querySelectorAll('item')].map(it => {
+    const g = s => it.querySelector(s)?.textContent?.trim() || '';
+    const srcEl = it.querySelector('source');
+    const source = srcEl?.textContent?.trim() || '';
+    let title = g('title');
+    if (source && title.endsWith(' - ' + source)) title = title.slice(0, -(source.length + 3));
+    const d = new Date(g('pubDate'));
+    return { title, link: g('link'), source, sourceUrl: srcEl?.getAttribute('url') || '', date: isNaN(d) ? '' : d.toISOString() };
+  });
+}
+function mergeItems(...lists) {
+  const seen = new Set(), out = [];
+  for (const it of lists.flat()) {
+    if (!it || !it.title) continue;
+    const k = norm(it.title).replace(/[^a-z0-9 ]/g, '').slice(0, 90);
+    if (seen.has(k)) continue;
+    seen.add(k); out.push(it);
+  }
+  return out.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+async function liveNews(key, sec) {
+  const res = await Promise.allSettled(sec.queries.map(q => viaProxy(gnews(q)).then(parseRss)));
+  const ok = res.filter(r => r.status === 'fulfilled').map(r => r.value);
+  if (!ok.length) throw new Error('sin datos');
+  return ok.flat();
+}
+
+/* ---------- Wikipedia: clasificaciones y resultados ---------- */
+async function liveWiki(page) {
+  const u = 'https://en.wikipedia.org/w/api.php?action=parse&format=json&formatversion=2&origin=*&redirects=1&prop=text%7Crevid&disableeditsection=1&disablelimitreport=1&page=' + encodeURIComponent(page);
+  const j = await (await fetchT(u, 12000)).json();
+  if (!j.parse) throw new Error(j.error?.info || 'sin página');
+  return { title: j.parse.title, revid: j.parse.revid, html: j.parse.text, fetched: new Date().toISOString() };
+}
+const cleanCell = el => {
+  const c = el.cloneNode(true);
+  c.querySelectorAll('sup, .reference, style, .sortkey').forEach(x => x.remove());
+  return c.textContent.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+};
+const cleanTeam = s => s.replace(/\s*\((?:[A-Z]{1,2}(?:,\s*)?)+\)\s*$/g, '').replace(/\s*\((?:[A-Z]{1,2}(?:,\s*)?)+\)\s*$/g, '').trim();
+const num = s => { const n = parseInt(String(s).replace('−', '-').replace('+', ''), 10); return isNaN(n) ? 0 : n; };
+function headingFor(node) {
+  let n = node, nearest = '';
+  while (n && n !== n.ownerDocument.body) {
+    let p = n.previousElementSibling;
+    while (p) {
+      let txt = '';
+      if (/^H[2-4]$/.test(p.tagName) || p.classList.contains('mw-heading')) txt = p.textContent.trim();
+      else { const hs = p.querySelectorAll ? p.querySelectorAll('h2,h3,h4') : []; if (hs.length) txt = hs[hs.length - 1].textContent.trim(); }
+      if (txt) {
+        if (!nearest) nearest = txt;
+        if (/group|grupo/i.test(txt)) return txt;
+        if (/^h2$/i.test(p.tagName) || p.classList.contains('mw-heading2')) return nearest;
+      }
+      p = p.previousElementSibling;
+    }
+    n = n.parentElement;
+  }
+  return nearest;
+}
+const rowCells = tr => [...tr.children].filter(c => c.tagName === 'TD' || c.tagName === 'TH');
+function zoneColor(td) {
+  const st = td.getAttribute('style') || '';
+  const m = st.match(/background(?:-color)?\s*:\s*([^;]+)/i);
+  return m ? m[1].trim() : '';
+}
+function parseWiki(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const standings = [], matrices = [], scorers = [];
+  for (const t of doc.querySelectorAll('table.wikitable')) {
+    const rows = [...t.querySelectorAll('tr')];
+    if (!rows.length) continue;
+    const hdr = rowCells(rows[0]).map(cleanCell);
+    const H = hdr.map(h => h.toLowerCase());
+    const ix = k => H.findIndex(h => h === k);
+    if (ix('pos') >= 0 && ix('pts') >= 0 && ix('pld') >= 0 && ix('team') >= 0) {
+      const I = { pos: ix('pos'), team: ix('team'), pld: ix('pld'), w: ix('w'), d: ix('d'), l: ix('l'), gf: ix('gf'), ga: ix('ga'), gd: ix('gd'), pts: ix('pts') };
+      const data = [];
+      for (const tr of rows.slice(1)) {
+        const c = rowCells(tr);
+        if (c.length < I.pts + 1) continue;
+        const team = cleanTeam(cleanCell(c[I.team]));
+        if (!team) continue;
+        const v = k => (I[k] >= 0 ? num(cleanCell(c[I[k]])) : 0);
+        data.push({ pos: v('pos') || data.length + 1, team, pld: v('pld'), w: v('w'), d: v('d'), l: v('l'), gf: v('gf'), ga: v('ga'), gd: v('gd'), pts: v('pts'), zone: zoneColor(c[I.pos]) || zoneColor(tr) });
+      }
+      if (data.length >= 6) standings.push({ heading: headingFor(t), rows: data });
+    } else if (/home/i.test(H[0] || '') && /away/i.test(H[0] || '')) {
+      const teams = [], res = [];
+      for (const tr of rows.slice(1)) {
+        const c = rowCells(tr);
+        if (c.length < 3) continue;
+        teams.push(cleanTeam(cleanCell(c[0])));
+        res.push(c.slice(1).map(td => { const m = cleanCell(td).match(/^(\d+)\s*[–—-]\s*(\d+)/); return m ? [+m[1], +m[2]] : null; }));
+      }
+      if (teams.length >= 6) matrices.push({ heading: headingFor(t), teams, res });
+    } else if (H.includes('player') && H.includes('goals')) {
+      const list = [];
+      for (const tr of rows.slice(1)) {
+        const c = rowCells(tr).map(cleanCell);
+        if (c.length < 3) continue;
+        const goals = num(c[c.length - 1]);
+        if (!goals) continue;
+        list.push({ player: c[c.length - 3], club: c[c.length - 2], goals });
+      }
+      if (list.length) scorers.push({ heading: headingFor(t), list });
+    }
+  }
+  const tr = h => (h || '').replace(/\bGroup\b/gi, 'Grupo').replace(/\s*\[.*?\]\s*/g, '').replace(/\s*–\s*/g, ' · ');
+  const overlap = (a, b) => { const s = new Set(a.map(norm)); return b.filter(x => s.has(norm(x))).length; };
+  return standings.map((s, i) => {
+    const names = s.rows.map(r => r.team);
+    let matrix = null, best = 0;
+    for (const m of matrices) { const o = overlap(names, m.teams); if (o > best) { best = o; matrix = m; } }
+    if (best < names.length * 0.6) matrix = null;
+    let sc = null, bs = 0;
+    for (const x of scorers) { const o = overlap(names, x.list.map(p => p.club)); if (o > bs) { bs = o; sc = x; } }
+    return { name: tr(s.heading) || `Grupo ${i + 1}`, rows: s.rows, matrix, scorers: sc ? sc.list : null };
+  });
+}
+
+/* ---------- equipos extremeños ---------- */
+const EXT = ['extremadura', 'merida', 'cacereno', 'coria', 'badajoz', 'villanovense', 'don benito', 'azuaga', 'llerenense', 'jaraiz', 'moralo', 'montijo', 'diocesano', 'plasencia', 'castuera', 'pueblonuevo', 'santa amalia', 'zafra', 'gevora', 'guadiana', 'puebla de la calzada', 'cabeza del buey', 'navalmoral', 'olivenza', 'calamonte', 'almendralejo', 'valdivia', 'miajadas', 'talayuela', 'trujillo', 'jerez de los caballeros', 'fuente de cantos', 'monesterio', 'villafranca de los barros', 'aceuchal', 'fuente del maestre'];
+const TB = ['extremadura', 'almendralejo', 'villafranca', 'aceuchal', 'fuente del maestre', 'ribera', 'hornachos', 'solana', 'santa marta', 'torremejia', 'villalba', 'puebla de la reina'];
+const isExt = t => { const n = norm(t); return EXT.some(k => n.includes(k)) && !n.includes('sport extremadura'); };
+const isTB = t => { const n = norm(t); return TB.some(k => n.includes(k)); };
+const isFocus = t => /^(cd |c\.d\. )?extremadura$/.test(norm(t));
+
+function buildComps() {
+  for (const [key, w] of Object.entries(state.cfg.wiki)) {
+    const src = state.wiki[key];
+    if (!src) { state.comps[key] = null; continue; }
+    let groups = [];
+    try { groups = parseWiki(src.html); } catch (e) { console.warn(e); }
+    const count = g => g.rows.filter(r => isExt(r.team)).length;
+    if (w.pick === 'focus') {
+      groups.sort((a, b) => (b.rows.some(r => isFocus(r.team)) - a.rows.some(r => isFocus(r.team))));
+    } else if (w.pick === 'extremenos') {
+      groups = groups.filter(g => count(g) > 0).sort((a, b) => count(b) - count(a));
+    } else if (w.pick === 'best') {
+      groups = groups.filter(g => count(g) >= 5).sort((a, b) => count(b) - count(a)).slice(0, 1);
+      groups.forEach(g => { if (!/14|xiv|extremadura/i.test(g.name)) g.name = 'Grupo 14 · Extremadura'; });
+    }
+    state.comps[key] = { title: w.title, page: src.title, fetched: src.fetched, groups };
+  }
+}
+
+/* ---------- carga ---------- */
+async function loadCache() {
+  const keys = Object.keys(state.cfg.news), wk = Object.keys(state.cfg.wiki);
+  const [meta, ...rest] = await Promise.all([cached('data/meta.json'), ...keys.map(k => cached(`data/news/${k}.json`)), ...wk.map(k => cached(`data/wiki/${k}.json`))]);
+  keys.forEach((k, i) => { if (rest[i]?.items) state.news[k] = rest[i].items; });
+  wk.forEach((k, i) => { if (rest[keys.length + i]?.html) state.wiki[k] = rest[keys.length + i]; });
+  if (meta?.updated) state.cacheUpdated = new Date(meta.updated);
+}
+async function loadLive() {
+  const keys = Object.keys(state.cfg.news);
+  const newsRes = await Promise.allSettled(keys.map(k => liveNews(k, state.cfg.news[k])));
+  let liveOk = 0;
+  newsRes.forEach((r, i) => {
+    const k = keys[i];
+    if (r.status === 'fulfilled') { liveOk++; state.news[k] = mergeItems(r.value, state.news[k] || []).slice(0, 80); }
+  });
+  const wk = Object.keys(state.cfg.wiki);
+  const wikiRes = await Promise.allSettled(wk.map(k => liveWiki(state.cfg.wiki[k].page.replace('{season}', season()))));
+  wikiRes.forEach((r, i) => { if (r.status === 'fulfilled') state.wiki[wk[i]] = r.value; });
+  return liveOk;
+}
+async function refresh(first) {
+  if (state.loading) return;
+  state.loading = true;
+  const btn = document.getElementById('refresh');
+  btn.disabled = true;
+  setUpdated('Buscando las últimas noticias…');
+  try {
+    if (first) { await loadCache(); buildComps(); render(); }
+    const liveOk = await loadLive();
+    buildComps();
+    if (liveOk > 0) { state.updated = new Date(); state.live = true; }
+    else { state.updated = state.cacheUpdated || null; state.live = false; }
+    render();
+    if (!first) toast(liveOk ? 'Noticias actualizadas' : 'No se pudo conectar en directo: se muestra la última copia guardada');
+  } catch (e) {
+    console.error(e);
+    toast('Error al actualizar');
+  } finally {
+    state.loading = false; btn.disabled = false; setUpdated();
+  }
+}
+function setUpdated(msg) {
+  const el = document.getElementById('updated');
+  if (msg) { el.textContent = msg; return; }
+  if (!state.updated) { el.textContent = 'Sin datos disponibles por ahora'; return; }
+  el.innerHTML = `<span class="live ${state.live ? '' : 'off'}"></span>Actualizado: <b>${esc(fmtFull(state.updated))}</b>${state.live ? '' : ' · copia guardada'}`;
+}
+
+/* ---------- render: noticias ---------- */
+const favicon = it => { try { return it.sourceUrl ? `<img src="https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(new URL(it.sourceUrl).hostname)}" alt="" loading="lazy">` : ''; } catch (e) { return ''; } };
+const art = (it, cls = '') => `<article class="art ${cls}"><h3><a href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.title)}</a></h3>
+  <div class="meta">${favicon(it)}<span class="src">${esc(it.source || 'Fuente')}</span>${it.date ? `<span>· ${esc(ago(it.date))}</span>` : ''}</div></article>`;
+const skel = n => Array.from({ length: n }, (_, i) => `<div class="skel" style="width:${70 + (i * 13) % 30}%"></div>`).join('');
+const list = (items, n) => items?.length ? items.slice(0, n).map(i => art(i)).join('') : (state.loading ? skel(6) : '<p class="empty">No hay noticias recientes en esta sección.</p>');
+const secHead = (title, href, count) => `<div class="sec-h"><h2>${esc(title)}</h2>${count != null ? `<span class="count">${count} titulares</span>` : ''}${href ? `<a class="more" href="#${href}">Ver todo →</a>` : ''}</div>`;
+
+function leadBlock(items) {
+  if (!items?.length) return list(items, 1);
+  const [a, ...r] = items;
+  const more = r.slice(4, 8);
+  return `<div class="lead"><div class="main-art">${art(a, 'big')}
+    ${more.length ? `<div class="also"><div class="also-h">También hoy</div><div class="cols two">${more.map(i => art(i)).join('')}</div></div>` : ''}</div>
+    <div class="side">${r.slice(0, 4).map(i => art(i)).join('')}</div></div>`;
+}
+function renderPortada() {
+  const N = state.news, c = state.comps.primera;
+  return `
+  <section class="sec">${secHead('Extremadura', 'extremadura')}${leadBlock(N.extremadura)}
+    <div class="cols">${(N.extremadura || []).slice(9, 15).map(i => art(i)).join('')}</div></section>
+  <div class="grid2">
+    <section class="sec colbox green">${secHead('Almendralejo', 'almendralejo')}${list(N.almendralejo, 6)}</section>
+    <section class="sec colbox">${secHead('Tierra de Barros', 'tierradebarros')}${list(N.tierradebarros, 6)}</section>
+  </div>
+  ${focusCard(c)}
+  <div class="grid3">
+    <section class="sec colbox green">${secHead('CD Extremadura', 'deportes')}${list(N.cdextremadura, 5)}</section>
+    <section class="sec colbox">${secHead('Fútbol federado', 'futbol')}${list(mergeItems(N.primera || [], N.segunda || [], N.tercera || []), 5)}</section>
+    <section class="sec colbox">${secHead('Deportes', 'deportes')}${list(N.deportes, 5)}</section>
+  </div>`;
+}
+function renderNewsPage(key, sub) {
+  const items = state.news[key] || [];
+  const ui = state.ui[key] || (state.ui[key] = { n: 24 });
+  return `<h2 class="page-title">${esc(state.cfg.news[key].title)}</h2><p class="page-sub">${esc(sub)}</p>
+    ${leadBlock(items)}
+    <section class="sec">${secHead('Más noticias', null, items.length)}<div class="cols">${items.slice(9, ui.n).map(i => art(i)).join('') || (state.loading ? skel(8) : '')}</div>
+    ${items.length > ui.n ? `<div class="pager"><button class="btn ghost" data-more="${key}">Ver más titulares</button></div>` : ''}</section>`;
+}
+function renderDeportes() {
+  const N = state.news;
+  const sub = state.ui.dep || 'cdextremadura';
+  const tabs = [['cdextremadura', 'CD Extremadura'], ['primera', 'Primera Federación'], ['segunda', 'Segunda Federación'], ['tercera', 'Tercera · Grupo 14'], ['deportes', 'Otros deportes']];
+  return `<h2 class="page-title">Deportes</h2><p class="page-sub">El deporte extremeño, con especial atención al CD Extremadura y al fútbol federado.</p>
+    ${focusCard(state.comps.primera)}
+    <div class="tabs">${tabs.map(([k, l]) => `<button class="tab green ${k === sub ? 'on' : ''}" data-dep="${k}">${l}</button>`).join('')}</div>
+    ${leadBlock(N[sub])}
+    <div class="cols">${(N[sub] || []).slice(9, 34).map(i => art(i)).join('')}</div>
+    <p class="note">Clasificaciones, resultados y estadísticas en la pestaña <a href="#futbol">Clasificaciones</a>.</p>`;
+}
+
+/* ---------- render: fútbol ---------- */
+function teamResults(m, team) {
+  if (!m) return [];
+  const i = m.teams.findIndex(t => norm(t) === norm(team)) >= 0 ? m.teams.findIndex(t => norm(t) === norm(team)) : m.teams.findIndex(t => norm(t).includes(norm(team)) || norm(team).includes(norm(t)));
+  if (i < 0) return [];
+  const out = [];
+  m.teams.forEach((opp, j) => {
+    if (j === i) return;
+    const h = m.res[i]?.[j]; if (h) out.push({ opp, home: true, gf: h[0], ga: h[1] });
+    const a = m.res[j]?.[i]; if (a) out.push({ opp, home: false, gf: a[1], ga: a[0] });
+  });
+  return out.map(r => ({ ...r, r: r.gf > r.ga ? 'V' : r.gf < r.ga ? 'D' : 'E' }));
+}
+function focusCard(c) {
+  if (!c?.groups?.length) return '';
+  const g = c.groups[0], row = g.rows.find(r => isFocus(r.team));
+  if (!row) return '';
+  const res = teamResults(g.matrix, row.team);
+  return `<section class="focus">
+    <div class="crest">E</div>
+    <div><div class="fsub">${esc(c.title)} · ${esc(g.name)}</div><h3>CD Extremadura</h3>
+      <div class="fsub">${row.pld} PJ · ${row.w} G · ${row.e ?? row.d} E · ${row.l} P · ${row.gf}-${row.ga} goles</div>
+      ${res.length ? `<div class="form">${['V', 'E', 'D'].map(k => `<span class="res ${k}" title="${{ V: 'Victorias', E: 'Empates', D: 'Derrotas' }[k]}">${res.filter(x => x.r === k).length}</span>`).join('')}<span class="fsub" style="margin-left:6px">victorias · empates · derrotas · DG ${row.gd > 0 ? '+' : ''}${row.gd}</span></div>` : ''}
+    </div>
+    <div class="big">${row.pos}º<small>${row.pts} puntos</small></div></section>`;
+}
+function standingsTable(g, key) {
+  const zones = [...new Set(g.rows.map(r => r.zone).filter(Boolean))];
+  return `<div class="tblwrap"><table class="std"><thead><tr><th>#</th><th class="l">Equipo</th><th>PJ</th><th class="opt">G</th><th class="opt">E</th><th class="opt">P</th><th class="opt">GF</th><th class="opt">GC</th><th>DG</th><th>Pts</th></tr></thead><tbody>
+  ${g.rows.map(r => {
+    const cls = isFocus(r.team) ? 'focusrow' : (key === 'tercera' ? (isTB(r.team) ? 'ext' : '') : (isExt(r.team) ? 'ext' : ''));
+    return `<tr class="${cls}"><td class="pos"><span style="${r.zone ? `background:${esc(r.zone)}` : ''}">${r.pos}</span></td><td class="l">${esc(r.team)}</td><td>${r.pld}</td><td class="opt">${r.w}</td><td class="opt">${r.d}</td><td class="opt">${r.l}</td><td class="opt">${r.gf}</td><td class="opt">${r.ga}</td><td>${r.gd > 0 ? '+' : ''}${r.gd}</td><td class="pts">${r.pts}</td></tr>`;
+  }).join('')}</tbody></table></div>
+  <div class="legend">${zones.length ? '<span>Colores de zona según Wikipedia (ascenso, promoción, descenso)</span>' : ''}<span><i style="background:var(--verde-claro)"></i>${key === 'tercera' ? 'Equipos de Tierra de Barros' : 'Equipos extremeños'}</span><span><i style="background:var(--verde)"></i>CD Extremadura</span></div>`;
+}
+function statsBlock(g) {
+  const R = g.rows, pj = Math.max(...R.map(r => r.pld));
+  const goles = R.reduce((s, r) => s + r.gf, 0), partidos = R.reduce((s, r) => s + r.pld, 0) / 2;
+  const top = (f, inv) => [...R].sort((a, b) => inv ? f(a) - f(b) : f(b) - f(a))[0];
+  const ataque = top(r => r.gf), defensa = top(r => r.ga, true), lider = R[0];
+  const masV = top(r => r.w), masE = top(r => r.d);
+  let h = 0, e = 0, a = 0;
+  if (g.matrix) g.matrix.res.forEach(row => row.forEach(x => { if (!x) return; if (x[0] > x[1]) h++; else if (x[0] < x[1]) a++; else e++; }));
+  const tot = h + e + a;
+  const pct = x => tot ? Math.round((x / tot) * 100) : 0;
+  const st = (k, v, d) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+  return `<div class="stats">
+    ${st('Jornada', pj || '—', 'partidos jugados por equipo')}
+    ${st('Líder', esc(lider?.team || '—'), `${lider?.pts ?? 0} puntos`)}
+    ${st('Mejor ataque', esc(ataque.team), `${ataque.gf} goles a favor`)}
+    ${st('Mejor defensa', esc(defensa.team), `${defensa.ga} goles en contra`)}
+    ${st('Goles por partido', partidos ? (goles / partidos).toFixed(2).replace('.', ',') : '—', `${goles} goles en ${Math.round(partidos)} partidos`)}
+    ${st('Más victorias', esc(masV.team), `${masV.w} triunfos`)}
+    ${st('Más empates', esc(masE.team), `${masE.d} empates`)}
+    ${tot ? `<div class="stat"><div class="k">Local · Empate · Visitante</div><div class="v">${pct(h)}% · ${pct(e)}% · ${pct(a)}%</div>
+      <div class="bar"><span style="width:${pct(h)}%;background:var(--verde)"></span><span style="width:${pct(e)}%;background:#fff"></span><span style="width:${pct(a)}%;background:var(--negro)"></span></div></div>` : ''}
+  </div>`;
+}
+function resultsBlock(g, key) {
+  if (!g.matrix) return `<p class="note">Wikipedia aún no publica la tabla de resultados de este grupo.</p>`;
+  const opts = g.rows.map(r => r.team);
+  const defaultTeam = opts.find(isFocus) || opts.find(t => key === 'tercera' ? isTB(t) : isExt(t)) || opts[0];
+  const uiKey = 'team_' + key + '_' + g.name;
+  const team = state.ui[uiKey] && opts.includes(state.ui[uiKey]) ? state.ui[uiKey] : defaultTeam;
+  const res = teamResults(g.matrix, team);
+  const sum = k => res.filter(x => x.r === k).length;
+  const sorted = [...opts].sort((a, b) => ((key === 'tercera' ? isTB(b) : isExt(b)) - (key === 'tercera' ? isTB(a) : isExt(a))) || a.localeCompare(b));
+  return `<select class="sel" data-team="${esc(uiKey)}">${sorted.map(t => `<option ${t === team ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+    <p class="note">${res.length} partidos · <b>${sum('V')}</b> victorias, <b>${sum('E')}</b> empates, <b>${sum('D')}</b> derrotas</p>
+    <ul class="matchlist">${res.length ? res.map(x => `<li><span class="ha">${x.home ? 'Casa' : 'Fuera'}</span><span>${x.home ? `<b>${esc(team)}</b> – ${esc(x.opp)}` : `${esc(x.opp)} – <b>${esc(team)}</b>`}</span><span class="sc">${x.home ? `${x.gf}-${x.ga}` : `${x.ga}-${x.gf}`}</span><span class="res ${x.r}">${x.r}</span></li>`).join('') : '<li class="empty">Aún sin partidos registrados.</li>'}</ul>`;
+}
+function scorersBlock(g) {
+  if (!g.scorers?.length) return '';
+  return `<section class="sec">${secHead('Máximos goleadores')}<table class="std"><tbody>${g.scorers.slice(0, 10).map((p, i) => `<tr class="${isExt(p.club) ? 'ext' : ''}"><td class="pos">${i + 1}</td><td class="l">${esc(p.player)}</td><td class="l">${esc(p.club)}</td><td class="pts">${p.goals}</td></tr>`).join('')}</tbody></table></section>`;
+}
+function renderFutbol() {
+  const comps = [['primera', 'Primera Federación'], ['segunda', 'Segunda Federación'], ['tercera', 'Tercera · Grupo 14']];
+  const key = state.ui.comp || 'primera';
+  const c = state.comps[key];
+  let body;
+  if (!c) body = state.loading ? skel(10) : `<p class="empty">No se han podido cargar los datos de esta categoría. Pulsa «Actualizar» para reintentarlo.</p>`;
+  else if (!c.groups.length) body = `<p class="empty">Wikipedia todavía no tiene la clasificación de esta temporada (${esc(c.page)}).</p>`;
+  else {
+    const gi = Math.min(state.ui['g_' + key] || 0, c.groups.length - 1);
+    const g = c.groups[gi];
+    body = `${c.groups.length > 1 ? `<div class="tabs">${c.groups.map((x, i) => `<button class="tab ${i === gi ? 'on' : ''}" data-group="${key}:${i}">${esc(x.name)}</button>`).join('')}</div>` : `<h3 class="page-sub" style="font-style:normal;font-family:var(--sans);text-transform:uppercase;letter-spacing:.1em;font-size:13px">${esc(g.name)}</h3>`}
+      ${statsBlock(g)}
+      <div class="grid2 wide">
+        <section class="sec">${secHead('Clasificación')}${standingsTable(g, key)}</section>
+        <section class="sec">${secHead('Resultados por equipo')}${resultsBlock(g, key)}</section>
+      </div>
+      ${scorersBlock(g)}
+      <p class="note">Fuente: Wikipedia, «<a href="https://en.wikipedia.org/wiki/${encodeURIComponent(c.page.replace(/ /g, '_'))}" target="_blank" rel="noopener">${esc(c.page)}</a>» · datos de ${esc(ago(c.fetched))}. Datos no oficiales: pueden ir con algunas horas de retraso.</p>`;
+  }
+  return `<h2 class="page-title">Clasificaciones</h2><p class="page-sub">Resultados, clasificación y estadísticas del fútbol federado con equipos extremeños.</p>
+    ${key === 'primera' ? focusCard(c) : ''}
+    <div class="tabs">${comps.map(([k, l]) => `<button class="tab green ${k === key ? 'on' : ''}" data-comp="${k}">${l}</button>`).join('')}</div>
+    ${body}
+    <section class="sec">${secHead('Noticias · ' + state.cfg.news[key].title)}<div class="cols">${list(state.news[key], 9)}</div></section>`;
+}
+
+/* ---------- router ---------- */
+const VIEWS = {
+  portada: renderPortada,
+  extremadura: () => renderNewsPage('extremadura', 'Actualidad de toda la comunidad autónoma: política, sociedad, economía y sucesos.'),
+  tierradebarros: () => renderNewsPage('tierradebarros', 'Almendralejo, Villafranca, Aceuchal, Santa Marta, Solana, Ribera del Fresno, Hornachos y el resto de la comarca.'),
+  almendralejo: () => renderNewsPage('almendralejo', 'Lo que pasa en la capital de Tierra de Barros.'),
+  deportes: renderDeportes,
+  futbol: renderFutbol,
+};
+function view() { const v = location.hash.slice(1); return VIEWS[v] ? v : 'portada'; }
+function render() {
+  if (!state.cfg) return;
+  const v = view();
+  $main.innerHTML = VIEWS[v]();
+  document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+}
+window.addEventListener('hashchange', () => { render(); window.scrollTo({ top: document.getElementById('nav').offsetTop, behavior: 'smooth' }); });
+$main.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.more) { state.ui[b.dataset.more].n += 24; }
+  else if (b.dataset.dep) state.ui.dep = b.dataset.dep;
+  else if (b.dataset.comp) state.ui.comp = b.dataset.comp;
+  else if (b.dataset.group) { const [k, i] = b.dataset.group.split(':'); state.ui['g_' + k] = +i; }
+  else return;
+  render();
+});
+$main.addEventListener('change', e => { const s = e.target.closest('select[data-team]'); if (s) { state.ui[s.dataset.team] = s.value; render(); } });
+document.getElementById('refresh').addEventListener('click', () => refresh(false));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.updated && Date.now() - state.updated > 30 * 60000) refresh(false);
+});
+
+(async function init() {
+  document.getElementById('today').textContent = fmtDay(new Date());
+  try { state.cfg = await (await fetchT('feeds.json?t=' + Date.now(), 8000, { cache: 'no-store' })).json(); }
+  catch (e) { $main.innerHTML = '<p class="empty">No se pudo cargar la configuración.</p>'; return; }
+  state.loading = true; render(); state.loading = false;
+  refresh(true);
+})();

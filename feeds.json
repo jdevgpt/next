@@ -1,0 +1,69 @@
+{
+  "news": {
+    "extremadura": {
+      "title": "Extremadura",
+      "queries": [
+        "Extremadura when:2d",
+        "\"Junta de Extremadura\" when:3d",
+        "Badajoz OR Cáceres OR Mérida OR Plasencia OR \"Don Benito\" when:2d"
+      ]
+    },
+    "tierradebarros": {
+      "title": "Tierra de Barros",
+      "queries": [
+        "\"Tierra de Barros\" when:14d",
+        "\"Villafranca de los Barros\" OR Aceuchal OR \"Ribera del Fresno\" OR Hornachos when:14d",
+        "\"Santa Marta de los Barros\" OR \"Solana de los Barros\" OR \"Fuente del Maestre\" OR Torremejía OR \"Villalba de los Barros\" when:14d",
+        "\"Puebla de la Reina\" OR \"Puebla del Prior\" OR \"Corte de Peleas\" OR \"Entrín Bajo\" OR \"Hinojosa del Valle\" OR \"Palomas\" Badajoz when:30d"
+      ]
+    },
+    "almendralejo": {
+      "title": "Almendralejo",
+      "queries": [
+        "Almendralejo when:7d",
+        "\"Ayuntamiento de Almendralejo\" when:14d"
+      ]
+    },
+    "deportes": {
+      "title": "Deportes en Extremadura",
+      "queries": [
+        "deportes Extremadura when:3d",
+        "extremeño baloncesto OR balonmano OR atletismo OR ciclismo OR fútbol sala when:5d"
+      ]
+    },
+    "cdextremadura": {
+      "title": "CD Extremadura",
+      "queries": [
+        "\"CD Extremadura\" when:14d",
+        "\"Extremadura\" Almendralejo \"Francisco de la Hera\" when:14d",
+        "azulgranas Almendralejo fútbol when:14d"
+      ]
+    },
+    "primera": {
+      "title": "Primera Federación",
+      "queries": [
+        "\"Primera Federación\" Extremadura OR Mérida OR Cacereño OR Coria when:7d",
+        "\"Primera RFEF\" extremeño when:7d"
+      ]
+    },
+    "segunda": {
+      "title": "Segunda Federación",
+      "queries": [
+        "\"Segunda Federación\" extremeño OR Extremadura when:7d",
+        "\"Segunda RFEF\" Badajoz OR Villanovense OR \"Don Benito\" OR Azuaga OR Llerenense when:7d"
+      ]
+    },
+    "tercera": {
+      "title": "Tercera Federación · Grupo 14",
+      "queries": [
+        "\"Tercera Federación\" Extremadura OR \"grupo 14\" OR \"grupo XIV\" when:7d",
+        "\"Tercera RFEF\" extremeño OR extremeña when:7d"
+      ]
+    }
+  },
+  "wiki": {
+    "primera": { "title": "Primera Federación", "page": "{season} Primera Federación", "pick": "focus" },
+    "segunda": { "title": "Segunda Federación", "page": "{season} Segunda Federación", "pick": "extremenos" },
+    "tercera": { "title": "Tercera Federación · Grupo 14", "page": "{season} Tercera Federación", "pick": "best" }
+  }
+}
