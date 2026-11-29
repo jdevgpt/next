@@ -311,7 +311,8 @@ async function refresh(first) {
   btn.disabled = true;
   setUpdated('Buscando las últimas noticias…');
   try {
-    if (first) { await loadCache(); buildComps(); render(); }
+    await loadCache();
+    if (first) { buildComps(); render(); }
     const liveOk = await loadLive();
     buildComps();
     if (liveOk > 0) { state.updated = new Date(); state.live = true; }
