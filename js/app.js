@@ -80,6 +80,7 @@ function parseRss(xml) {
     return { title, link: g('link'), source, sourceUrl: srcEl?.getAttribute('url') || '', date: isNaN(d) ? '' : d.toISOString() };
   });
 }
+const exclude = (k, items) => { const x = state.cfg.news[k]?.exclude; if (!x) return items; const rx = new RegExp(x, 'i'); return items.filter(i => !rx.test(i.title)); };
 function mergeItems(...lists) {
   const seen = new Set(), out = [];
   for (const it of lists.flat()) {
@@ -276,7 +277,7 @@ function buildComps() {
 async function loadCache() {
   const keys = Object.keys(state.cfg.news), wk = Object.keys(state.cfg.wiki);
   const [meta, ...rest] = await Promise.all([cached('data/meta.json'), ...keys.map(k => cached(`data/news/${k}.json`)), ...wk.map(k => cached(`data/wiki/${k}.json`))]);
-  keys.forEach((k, i) => { if (rest[i]?.items) state.news[k] = rest[i].items; });
+  keys.forEach((k, i) => { if (rest[i]?.items) state.news[k] = exclude(k, rest[i].items); });
   wk.forEach((k, i) => { if (rest[keys.length + i]?.html) state.wiki[k] = rest[keys.length + i]; });
   if (meta?.updated) state.cacheUpdated = new Date(meta.updated);
   const wx = await cached('data/weather.json');
@@ -291,7 +292,7 @@ async function loadLive() {
   let liveOk = 0;
   newsRes.forEach((r, i) => {
     const k = keys[i];
-    if (r.status === 'fulfilled') { liveOk++; state.news[k] = mergeItems(r.value, state.news[k] || []).slice(0, 80); }
+    if (r.status === 'fulfilled') { liveOk++; state.news[k] = exclude(k, mergeItems(r.value, state.news[k] || [])).slice(0, 80); }
   });
   const wk = Object.keys(state.cfg.wiki);
   const wikiRes = await Promise.allSettled(wk.map(k => liveWiki(state.cfg.wiki[k].page.replace('{season}', season()))));

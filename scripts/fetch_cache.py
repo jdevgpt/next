@@ -111,6 +111,9 @@ def main():
                         items.append(it)
             except Exception as e:  # noqa
                 errors.append(f"news {key}: {e}")
+        if sec.get("exclude"):
+            rx = re.compile(sec["exclude"], re.I)
+            items = [i for i in items if not rx.search(i["title"])]
         items.sort(key=lambda i: i["date"], reverse=True)
         if items:
             write(os.path.join(DATA, "news", key + ".json"), {"updated": now, "items": items[:60]})

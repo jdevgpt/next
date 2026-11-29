@@ -67,7 +67,8 @@
         "concierto OR festival OR teatro Badajoz OR Cáceres OR Mérida OR Almendralejo when:14d",
         "fiestas OR feria OR mercado OR jornadas Extremadura programación when:14d",
         "Almendralejo OR \"Tierra de Barros\" actividades OR programación OR agenda when:21d"
-      ]
+      ],
+      "exclude": "programaci[oó]n de canal|urnas|elecci|votaci|mamograf|sucesos|detenid|tr[aá]fico"
     },
     "cine": {
       "title": "Cine",
@@ -75,7 +76,8 @@
         "estrenos de cine esta semana when:7d",
         "\"Filmoteca de Extremadura\" when:30d",
         "cine Extremadura OR Badajoz OR Cáceres OR Mérida when:14d"
-      ]
+      ],
+      "exclude": "netflix|prime video|disney|hbo|movistar|filmin|rtve play|skyshowtime|apple tv|series"
     }
   },
   "wiki": {
