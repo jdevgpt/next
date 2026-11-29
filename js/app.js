@@ -289,36 +289,28 @@ async function loadCache() {
   jk.forEach((k, i) => { const d = js[i]; if (d?.jornadas) state.jor[k] = { comp: d.comp, jornadas: d.jornadas, current: d.current, view: d.current }; });
 }
 async function loadLive() {
-  proxiesDead = false;
-  const keys = Object.keys(state.cfg.news);
-  try { const k0 = keys[0]; state.news[k0] = exclude(k0, mergeItems(parseRss(await viaProxy(gnews(state.cfg.news[k0].queries[0]))), state.news[k0] || [])); } catch (e) { /* sin proxies: se usa la copia */ }
-  const newsRes = await Promise.allSettled(keys.map(k => liveNews(k, state.cfg.news[k])));
-  let liveOk = 0;
-  newsRes.forEach((r, i) => {
-    const k = keys[i];
-    if (r.status === 'fulfilled') { liveOk++; state.news[k] = exclude(k, mergeItems(r.value, state.news[k] || [])).slice(0, 80); }
-  });
+  // Las noticias vienen de la copia que GitHub genera cada hora (sin proxies).
+  // En directo solo se piden el tiempo y Wikipedia, que admiten consultas desde el navegador.
   const wk = Object.keys(state.cfg.wiki);
   const wikiRes = await Promise.allSettled(wk.map(k => liveWiki(state.cfg.wiki[k].page.replace('{season}', season()))));
   wikiRes.forEach((r, i) => { if (r.status === 'fulfilled') state.wiki[wk[i]] = r.value; });
   await Promise.allSettled([liveWeather(), ...Object.keys(state.cfg.jornadas || {}).map(k => liveJornada(k))]);
-  return liveOk;
 }
 async function refresh(first) {
   if (state.loading) return;
   state.loading = true;
   const btn = document.getElementById('refresh');
   btn.disabled = true;
-  setUpdated('Buscando las últimas noticias…');
+  setUpdated('Cargando las últimas noticias…');
+  const before = state.cacheUpdated?.getTime();
   try {
     await loadCache();
     if (first) { buildComps(); render(); }
-    const liveOk = await loadLive();
+    await loadLive();
     buildComps();
-    if (liveOk > 0) { state.updated = new Date(); state.live = true; }
-    else { state.updated = state.cacheUpdated || null; state.live = false; }
+    state.updated = state.cacheUpdated || null;
     render();
-    if (!first) toast(liveOk ? 'Noticias actualizadas' : 'No se pudo conectar en directo: se muestra la última copia guardada');
+    if (!first) toast(state.cacheUpdated?.getTime() !== before ? 'Hay noticias nuevas' : 'Ya tienes las últimas noticias');
   } catch (e) {
     console.error(e);
     toast('Error al actualizar');
@@ -330,7 +322,8 @@ function setUpdated(msg) {
   const el = document.getElementById('updated');
   if (msg) { el.textContent = msg; return; }
   if (!state.updated) { el.textContent = 'Sin datos disponibles por ahora'; return; }
-  el.innerHTML = `<span class="live ${state.live ? '' : 'off'}"></span>Actualizado: <b>${esc(fmtFull(state.updated))}</b>${state.live ? '' : ' · copia guardada'}`;
+  const fresh = Date.now() - state.updated < 90 * 60000;
+  el.innerHTML = `<span class="live ${fresh ? '' : 'off'}"></span>Noticias actualizadas: <b>${esc(fmtFull(state.updated))}</b> · se renuevan cada hora`;
 }
 
 /* ---------- render: noticias ---------- */
@@ -676,9 +669,13 @@ $main.addEventListener('click', e => {
 });
 $main.addEventListener('change', e => { const s = e.target.closest('select[data-team]'); if (s) { state.ui[s.dataset.team] = s.value; render(); } });
 document.getElementById('refresh').addEventListener('click', () => refresh(false));
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.updated && Date.now() - state.updated > 30 * 60000) refresh(false);
-});
+async function checkNew() {
+  if (state.loading || document.visibilityState !== 'visible') return;
+  const meta = await cached('data/meta.json');
+  if (meta?.updated && (!state.cacheUpdated || new Date(meta.updated) > state.cacheUpdated)) refresh(false);
+}
+setInterval(checkNew, 10 * 60000);
+document.addEventListener('visibilitychange', checkNew);
 
 (async function init() {
   document.getElementById('today').textContent = fmtDay(new Date());
