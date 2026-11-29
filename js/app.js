@@ -166,7 +166,7 @@ function parseWiki(html) {
         res.push(c.slice(1).map(td => { const m = cleanCell(td).match(/^(\d+)\s*[–—-]\s*(\d+)/); return m ? [+m[1], +m[2]] : null; }));
       }
       if (teams.length >= 6) matrices.push({ heading: headingFor(t), teams, res });
-    } else if (H.includes('player') && H.includes('goals')) {
+    } else if (H.includes('player') && H.some(h => h.startsWith('goal'))) {
       const list = [];
       for (const tr of rows.slice(1)) {
         const c = rowCells(tr).map(cleanCell);
@@ -372,12 +372,12 @@ function statsBlock(g) {
     ${st('Goles por partido', partidos ? (goles / partidos).toFixed(2).replace('.', ',') : '—', `${goles} goles en ${Math.round(partidos)} partidos`)}
     ${st('Más victorias', esc(masV.team), `${masV.w} triunfos`)}
     ${st('Más empates', esc(masE.team), `${masE.d} empates`)}
-    ${tot ? `<div class="stat"><div class="k">Local · Empate · Visitante</div><div class="v">${pct(h)}% · ${pct(e)}% · ${pct(a)}%</div>
+    ${tot ? `<div class="stat"><div class="k">Local · Empate · Visitante</div><div class="v" style="font-size:20px">${pct(h)} · ${pct(e)} · ${pct(a)} %</div>
       <div class="bar"><span style="width:${pct(h)}%;background:var(--verde)"></span><span style="width:${pct(e)}%;background:#fff"></span><span style="width:${pct(a)}%;background:var(--negro)"></span></div></div>` : ''}
   </div>`;
 }
 function resultsBlock(g, key) {
-  if (!g.matrix) return `<p class="note">Wikipedia aún no publica la tabla de resultados de este grupo.</p>`;
+  if (!g.matrix) return `<p class="note">Wikipedia no publica la tabla de resultados de este grupo. Consulta los partidos jornada a jornada en <a href="${key === 'tercera' ? 'https://www.fexfutbol.com' : 'https://www.rfef.es/es/competiciones'}" target="_blank" rel="noopener">${key === 'tercera' ? 'FEXFútbol' : 'RFEF'}</a>.</p>`;
   const opts = g.rows.map(r => r.team);
   const defaultTeam = opts.find(isFocus) || opts.find(t => key === 'tercera' ? isTB(t) : isExt(t)) || opts[0];
   const uiKey = 'team_' + key + '_' + g.name;

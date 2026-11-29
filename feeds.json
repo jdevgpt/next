@@ -56,8 +56,8 @@
     "tercera": {
       "title": "Tercera Federación · Grupo 14",
       "queries": [
-        "\"Tercera Federación\" Extremadura OR \"grupo 14\" OR \"grupo XIV\" when:7d",
-        "\"Tercera RFEF\" extremeño OR extremeña when:7d"
+        "\"Tercera Federación\" fútbol extremeño OR Extremadura OR \"grupo XIV\" when:7d",
+        "\"Tercera RFEF\" fútbol Azuaga OR Llerenense OR Castuera OR Villafranca OR Jaraíz OR Moralo OR Montijo when:7d"
       ]
     }
   },
