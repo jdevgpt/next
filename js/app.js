@@ -10,7 +10,7 @@ const PROXIES = [
   u => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
   u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u),
 ];
-let proxyIdx = 0;
+let proxyIdx = 0, proxiesDead = false;
 
 const state = { cfg: null, weather: null, news: {}, wiki: {}, comps: {}, jor: {}, jorLoading: {}, updated: null, live: false, loading: false, ui: {} };
 const $main = document.getElementById('main');
@@ -59,13 +59,15 @@ function toast(msg) {
 /* ---------- noticias ---------- */
 const gnews = q => 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=es&gl=ES&ceid=ES:es';
 async function viaProxy(url) {
+  if (proxiesDead) throw new Error('proxies caídos');
   for (let k = 0; k < PROXIES.length; k++) {
     const i = (proxyIdx + k) % PROXIES.length;
     try {
-      const txt = await (await fetchT(PROXIES[i](url), 9000)).text();
+      const txt = await (await fetchT(PROXIES[i](url), 6000)).text();
       if (txt.includes('<rss') || txt.includes('<item')) { proxyIdx = i; return txt; }
     } catch (e) { /* probar el siguiente proxy */ }
   }
+  proxiesDead = true;
   throw new Error('Sin acceso a ' + url);
 }
 function parseRss(xml) {
@@ -287,7 +289,9 @@ async function loadCache() {
   jk.forEach((k, i) => { const d = js[i]; if (d?.jornadas) state.jor[k] = { comp: d.comp, jornadas: d.jornadas, current: d.current, view: d.current }; });
 }
 async function loadLive() {
+  proxiesDead = false;
   const keys = Object.keys(state.cfg.news);
+  try { const k0 = keys[0]; state.news[k0] = exclude(k0, mergeItems(parseRss(await viaProxy(gnews(state.cfg.news[k0].queries[0]))), state.news[k0] || [])); } catch (e) { /* sin proxies: se usa la copia */ }
   const newsRes = await Promise.allSettled(keys.map(k => liveNews(k, state.cfg.news[k])));
   let liveOk = 0;
   newsRes.forEach((r, i) => {
