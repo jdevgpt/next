@@ -288,7 +288,19 @@ async function loadCache() {
   const js = await Promise.all(jk.map(k => cached(`data/jornadas/${k}.json`)));
   jk.forEach((k, i) => { const d = js[i]; if (d?.jornadas) state.jor[k] = { comp: d.comp, jornadas: d.jornadas, current: d.current, view: d.current }; });
 }
+async function loadRelay() {
+  const url = state.cfg.relay;
+  if (!url) return false;
+  try {
+    const d = await (await fetchT(url, 25000)).json();
+    let n = 0;
+    for (const [k, items] of Object.entries(d.news || {})) { if (state.cfg.news[k] && items.length) { state.news[k] = exclude(k, mergeItems(items, state.news[k] || [])).slice(0, 80); n++; } }
+    if (n && d.updated && (!state.cacheUpdated || new Date(d.updated) > state.cacheUpdated)) state.cacheUpdated = new Date(d.updated);
+    return n > 0;
+  } catch (e) { return false; }
+}
 async function loadLive() {
+  await loadRelay();
   // Las noticias vienen de la copia que GitHub genera cada hora (sin proxies).
   // En directo solo se piden el tiempo y Wikipedia, que admiten consultas desde el navegador.
   const wk = Object.keys(state.cfg.wiki);
