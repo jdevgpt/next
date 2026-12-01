@@ -291,13 +291,17 @@ async function loadCache() {
 async function loadRelay() {
   const url = state.cfg.relay;
   if (!url) return false;
-  try {
-    const d = await (await fetchT(url, 25000)).json();
-    let n = 0;
-    for (const [k, items] of Object.entries(d.news || {})) { if (state.cfg.news[k] && items.length) { state.news[k] = exclude(k, mergeItems(items, state.news[k] || [])).slice(0, 80); n++; } }
-    if (n && d.updated && (!state.cacheUpdated || new Date(d.updated) > state.cacheUpdated)) state.cacheUpdated = new Date(d.updated);
-    return n > 0;
-  } catch (e) { return false; }
+  const keys = Object.keys(state.cfg.news);
+  const res = await Promise.allSettled(keys.map(k => fetchT(url + (url.includes('?') ? '&' : '?') + 's=' + k, 20000).then(r => r.json())));
+  let n = 0, newest = null;
+  res.forEach((r, i) => {
+    const k = keys[i], d = r.status === 'fulfilled' ? r.value : null;
+    if (!d?.items?.length) return;
+    state.news[k] = exclude(k, mergeItems(d.items, state.news[k] || [])).slice(0, 80); n++;
+    const u = new Date(d.updated); if (!newest || u > newest) newest = u;
+  });
+  if (newest && (!state.cacheUpdated || newest > state.cacheUpdated)) state.cacheUpdated = newest;
+  return n > 0;
 }
 async function loadLive() {
   await loadRelay();

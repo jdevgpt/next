@@ -1,6 +1,6 @@
 // NEXT · relé de noticias para Cloudflare Workers (plan gratuito).
 // Lee las búsquedas de feeds.json del repositorio, consulta Google News
-// y devuelve todas las secciones en JSON, con permiso CORS para la web.
+// y devuelve la sección pedida (?s=extremadura, ?s=almendralejo…) en JSON, con permiso CORS para la web.
 const CONFIG = 'https://raw.githubusercontent.com/jdevgpt/next/main/feeds.json';
 const TTL = 15 * 60; // segundos que se guarda la respuesta
 
@@ -19,27 +19,28 @@ function parse(xml) {
   });
 }
 
-async function build() {
+async function build(key) {
   const cfg = await (await fetch(CONFIG, { cf: { cacheTtl: 300 } })).json();
-  const out = { updated: new Date().toISOString(), news: {} };
-  for (const [key, sec] of Object.entries(cfg.news)) {
-    const res = await Promise.allSettled(sec.queries.map(q => fetch(gnews(q), { headers: { 'User-Agent': 'NEXT-news-relay/1.0 (github.com/jdevgpt/next)' } }).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(parse)));
-    const seen = new Set(), rx = sec.exclude ? new RegExp(sec.exclude, 'i') : null;
-    const items = res.filter(r => r.status === 'fulfilled').flatMap(r => r.value)
-      .filter(i => i.title && !(rx && rx.test(i.title)) && !seen.has(i.title.toLowerCase()) && seen.add(i.title.toLowerCase()))
-      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
-    if (items.length) out.news[key] = items;
-  }
-  return out;
+  const sec = cfg.news[key];
+  if (!sec) return null;
+  const res = await Promise.allSettled(sec.queries.map(q => fetch(gnews(q), { headers: { 'User-Agent': 'NEXT-news-relay/1.0 (github.com/jdevgpt/next)' } }).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(parse)));
+  const seen = new Set(), rx = sec.exclude ? new RegExp(sec.exclude, 'i') : null;
+  const items = res.filter(r => r.status === 'fulfilled').flatMap(r => r.value)
+    .filter(i => i.title && !(rx && rx.test(i.title)) && !seen.has(i.title.toLowerCase()) && seen.add(i.title.toLowerCase()))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
+  return { updated: new Date().toISOString(), items };
 }
 
 export default {
   async fetch(request, env, ctx) {
     const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json; charset=utf-8' };
-    const cache = caches.default, key = new Request(new URL('/all', request.url).toString());
+    const s = new URL(request.url).searchParams.get('s') || '';
+    if (!/^[a-z]+$/.test(s)) return new Response('{"error":"falta ?s=seccion"}', { status: 400, headers: cors });
+    const cache = caches.default, key = new Request(new URL('/?s=' + s, request.url).toString());
     let resp = await cache.match(key);
     if (!resp) {
-      const data = await build();
+      const data = await build(s);
+      if (!data) return new Response('{"error":"sección desconocida"}', { status: 404, headers: cors });
       resp = new Response(JSON.stringify(data), { headers: { ...cors, 'Cache-Control': `public, max-age=${TTL}` } });
       ctx.waitUntil(cache.put(key, resp.clone()));
     }
